@@ -160,7 +160,12 @@ def _yf_fcf_history(cf) -> pd.DataFrame:
         fcf = _row(cf, "Free Cash Flow", col=i)
         if np.isnan(fcf):
             ocf = _row(cf, "Operating Cash Flow", col=i)
-            capex = _row(cf, "Capital Expenditure", col=i, default=0.0)
+            capex = _row(cf, "Capital Expenditure", col=i)  # NaN default, not 0 —
+            # a genuinely missing OCF or CapEx means we cannot compute FCF for this
+            # period; treating a missing value as $0 would fabricate a number
+            # (e.g. Apple never had $0 FCF) rather than reporting the real gap.
+            if np.isnan(ocf) and np.isnan(capex):
+                continue  # no usable data for this period at all — skip the row
             fcf = (0.0 if np.isnan(ocf) else ocf) + (0.0 if np.isnan(capex) else capex)
         c = cols[i]
         year = str(c.date()) if hasattr(c, "date") else str(c)
@@ -203,10 +208,14 @@ def normalize_yf(symbol: str, info: dict, fast: dict, income, balance, cashflow)
         shares = market_cap / price
 
     ocf = _row(cashflow, "Operating Cash Flow")
-    capex = _row(cashflow, "Capital Expenditure", default=0.0)
+    capex = _row(cashflow, "Capital Expenditure")  # NaN default — see note below
     fcf = _row(cashflow, "Free Cash Flow")
     if np.isnan(fcf):
-        fcf = (0.0 if np.isnan(ocf) else ocf) + (0.0 if np.isnan(capex) else capex)
+        # Only fabricate a $0 for whichever single piece is missing if the OTHER
+        # piece is real; if both are missing there is no data for this period at
+        # all, and reporting fcf=0 would be a fake number silently feeding the
+        # DCF's starting cash flow. Leave it NaN so the UI shows "N/A" instead.
+        fcf = np.nan if (np.isnan(ocf) and np.isnan(capex)) else (0.0 if np.isnan(ocf) else ocf) + (0.0 if np.isnan(capex) else capex)
 
     return _assemble(
         source="yfinance", symbol=symbol, name=name, sector=sector, industry=industry,
@@ -277,18 +286,20 @@ def normalize_fmp(symbol, profile, income, balance, cashflow) -> dict:
         shares = market_cap / price
 
     ocf = _num(pick(cf0, "operatingCashFlow", "netCashProvidedByOperatingActivities"))
-    capex = _num(pick(cf0, "capitalExpenditure"), 0.0)
+    capex = _num(pick(cf0, "capitalExpenditure"))  # NaN default, not 0 — see yfinance note above
     fcf = _num(pick(cf0, "freeCashFlow"))
     if np.isnan(fcf):
-        fcf = (0.0 if np.isnan(ocf) else ocf) + (0.0 if np.isnan(capex) else capex)
+        fcf = np.nan if (np.isnan(ocf) and np.isnan(capex)) else (0.0 if np.isnan(ocf) else ocf) + (0.0 if np.isnan(capex) else capex)
 
     hist_rows = []
     for cf in reversed(cashflow):
         o = _num(pick(cf, "operatingCashFlow", "netCashProvidedByOperatingActivities"))
-        cx = _num(pick(cf, "capitalExpenditure"), 0.0)
+        cx = _num(pick(cf, "capitalExpenditure"))
         fc = _num(pick(cf, "freeCashFlow"))
         if np.isnan(fc):
-            fc = (0.0 if np.isnan(o) else o) + cx
+            if np.isnan(o) and np.isnan(cx):
+                continue  # no usable data for this period — skip rather than fabricate 0
+            fc = (0.0 if np.isnan(o) else o) + (0.0 if np.isnan(cx) else cx)
         hist_rows.append({"Year": pick(cf, "date", "calendarYear", default=""), "Free Cash Flow": fc})
 
     return _assemble(
