@@ -868,6 +868,16 @@ def main() -> None:
                 else:
                     raise RuntimeError("Enter your FMP API key, or switch the data source to yfinance.")
             st.session_state["company_error"] = None
+            # A new fetch means a new company — clear cached results computed for the
+            # PREVIOUS company (these are plain state, not widget-backed, so clearing them
+            # mid-script is safe). Widgets with company-dependent defaults (cost of debt,
+            # sensitivity base FCF/growth, reverse-DCF target price) are handled separately
+            # via symbol-suffixed keys, since deleting a widget's own key mid-script is fragile.
+            for k in [
+                "wacc", "wacc_info", "dcf_info", "project_info", "beta_regression",
+                "finra_result", "peers", "peer_errors", "reverse_dcf_result", "report_bytes",
+            ]:
+                st.session_state.pop(k, None)
         except Exception as e:  # noqa: BLE001
             st.session_state["company"] = None
             st.session_state["company_error"] = str(e)
@@ -962,11 +972,11 @@ def main() -> None:
         )
         if cod_source.startswith("Estimate"):
             default_cod = company["cost_of_debt"] if not np.isnan(company["cost_of_debt"]) else (rf + 0.01)
-            cost_of_debt = st.number_input("Cost of debt %", 0.0, 25.0, round(default_cod * 100, 2), 0.1, key="cod_estimate") / 100
+            cost_of_debt = st.number_input("Cost of debt %", 0.0, 25.0, round(default_cod * 100, 2), 0.1, key=f"cod_estimate_{company['symbol']}") / 100
         elif cod_source.startswith("Enter manually"):
             st.caption("Look up a recent trade yield for one of this company's bonds at "
                        "[finra.org/finra-data/fixed-income](https://www.finra.org/finra-data/fixed-income), then enter it here.")
-            cost_of_debt = st.number_input("Bond yield % (from FINRA)", 0.0, 25.0, round((company["cost_of_debt"] if not np.isnan(company["cost_of_debt"]) else rf + 0.01) * 100, 2), 0.1, key="cod_manual") / 100
+            cost_of_debt = st.number_input("Bond yield % (from FINRA)", 0.0, 25.0, round((company["cost_of_debt"] if not np.isnan(company["cost_of_debt"]) else rf + 0.01) * 100, 2), 0.1, key=f"cod_manual_{company['symbol']}") / 100
         else:
             st.caption("⚠️ Experimental — FINRA's real API uses OAuth2 credentials, not a simple key, and this path hasn't been verified against a live account. If it fails, use manual entry instead.")
             fc1, fc2 = st.columns(2)
@@ -983,7 +993,7 @@ def main() -> None:
                 else:
                     st.success(f"Found {fr['n_trades']} recent trade(s), average yield {pct(fr['yield'])}.")
                     default_cod = fr["yield"]
-            cost_of_debt = st.number_input("Cost of debt %", 0.0, 25.0, round(default_cod * 100, 2), 0.1, key="cod_finra") / 100
+            cost_of_debt = st.number_input("Cost of debt %", 0.0, 25.0, round(default_cod * 100, 2), 0.1, key=f"cod_finra_{company['symbol']}") / 100
 
         cost_of_equity = rf + beta_to_use * erp
         E = company["market_cap"] if not np.isnan(company["market_cap"]) else 0.0
@@ -1072,7 +1082,7 @@ def main() -> None:
                 for t in range(1, int(years) + 1):
                     f *= (1 + implied)
                     seed_rows.append({"Year": t, "Projected FCF": round(f)})
-                table_key = "dcf_custom_table"
+                table_key = f"dcf_custom_table_{company['symbol']}"
                 if table_key not in st.session_state or len(st.session_state[table_key]) != int(years):
                     st.session_state[table_key] = pd.DataFrame(seed_rows)
                 edited = st.data_editor(
@@ -1081,7 +1091,7 @@ def main() -> None:
                         "Year": st.column_config.NumberColumn("Year", disabled=True),
                         "Projected FCF": st.column_config.NumberColumn("Projected FCF", format="%.0f"),
                     },
-                    key="dcf_custom_editor",
+                    key=f"dcf_custom_editor_{company['symbol']}",
                 )
                 st.session_state[table_key] = edited
                 custom_fcfs = [float(x) for x in edited["Projected FCF"].tolist()]
@@ -1149,7 +1159,7 @@ def main() -> None:
                     target_price = st.number_input(
                         "Target price", min_value=0.0,
                         value=float(company["price"]) if company["price"] and not np.isnan(company["price"]) else 0.0,
-                        step=1.0, format="%.2f", key="reverse_target_price",
+                        step=1.0, format="%.2f", key=f"reverse_target_price_{company['symbol']}",
                     )
                     if st.button("🔄 Solve for implied growth rate", key="run_reverse_dcf"):
                         st.session_state["reverse_dcf_result"] = implied_growth_rate(
@@ -1198,9 +1208,9 @@ def main() -> None:
                 implied = float(min(max((hist["Free Cash Flow"].iloc[-1] / hist["Free Cash Flow"].iloc[0]) ** (1 / n) - 1, -0.10), 0.25))
 
             sc = st.columns(4)
-            s_base = sc[0].number_input("Base FCF", value=float(round(base_default)), step=1e7, format="%.0f", key="sens_base_fcf")
+            s_base = sc[0].number_input("Base FCF", value=float(round(base_default)), step=1e7, format="%.0f", key=f"sens_base_fcf_{company['symbol']}")
             s_years = sc[1].number_input("Projection years", 3, 15, 5, 1, key="sens_years")
-            s_growth = sc[2].number_input("FCF growth %", -20.0, 40.0, round(implied * 100, 1), 0.5, key="sens_growth") / 100
+            s_growth = sc[2].number_input("FCF growth %", -20.0, 40.0, round(implied * 100, 1), 0.5, key=f"sens_growth_{company['symbol']}") / 100
             s_term = sc[3].number_input("Terminal growth %", 0.0, 6.0, 2.5, 0.25, key="sens_term") / 100
 
             def ps_at(base=s_base, growth=s_growth, term=s_term, disc=w, years=s_years):
