@@ -516,7 +516,7 @@ def main() -> None:
                 st.bar_chart(hist.set_index("Year")[["Free Cash Flow"]], height=240)
         else:
             st.write("No free-cash-flow history returned.")
-        st.info("Sanity-check these raw figures against the company's latest 10-K before trusting any output below.")
+        st.info("Sanity-check these raw figures against the company's latest 10-K — the WACC, DCF, and New Project tabs all build on the numbers above.")
 
     # ---- WACC ----
     with tabs[1]:
